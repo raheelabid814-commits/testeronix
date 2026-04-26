@@ -62,15 +62,11 @@ app.get('/api/stream', (req, res) => {
     const ffmpegPath = path.join(__dirname, 'ffmpeg.exe');
     
     // Command to remux on the fly: copy video, select specific audio
-    // -i: input
-    // -map 0:v:0: take first video stream
-    // -map 0:a:X: take specific audio stream
-    // -c copy: don't transcode (fast!)
-    // -f matroska: keep as mkv
-    let command = `"${ffmpegPath}" -re -i "${videoUrl}" -map 0:v:0 -map 0:${audioIndex} -c copy -f matroska -`;
+    // Remove -re to allow the browser to buffer as fast as possible
+    let command = `"${ffmpegPath}" -i "${videoUrl}" -map 0:v:0 -map 0:${audioIndex} -c copy -f matroska -`;
     
     if (subIndex !== -1) {
-        command = `"${ffmpegPath}" -re -i "${videoUrl}" -map 0:v:0 -map 0:${audioIndex} -map 0:${subIndex} -c copy -f matroska -`;
+        command = `"${ffmpegPath}" -i "${videoUrl}" -map 0:v:0 -map 0:${audioIndex} -map 0:${subIndex} -c copy -f matroska -`;
     }
 
     res.setHeader('Content-Type', 'video/x-matroska');

@@ -9,6 +9,16 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    
+    <!-- PWA Support -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#00ff88">
+    
+    <!-- iOS support -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="OnixPlay+">
+    <link rel="apple-touch-icon" href="app_logo.jpg">
 </head>
 <body>
     <div id="app">
@@ -36,7 +46,7 @@
                     <span id="release-year">2024</span>
                     <span class="age-rating">18+</span>
                     <span id="runtime">3h 25m</span>
-                    <span class="quality-tag">4K Ultra HD</span>
+                    <span class="quality-tag">1080p Full HD</span>
                 </div>
                 <div class="hero-actions">
                     <button id="play-btn" class="btn btn-primary"><i class="fas fa-play"></i> Play</button>
@@ -177,6 +187,13 @@
                 <div class="liquid-spinner-green"></div>
                 <p>Loading ultra-fast...</p>
             </div>
+        </div>
+        
+        <!-- Orientation Warning for Mobile -->
+        <div id="orientation-warning" class="orientation-warning">
+            <i class="fas fa-mobile-alt"></i>
+            <h2>Please Rotate Your Device</h2>
+            <p>For the best experience, use landscape mode (16:9)</p>
         </div>
     </div>
 

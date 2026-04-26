@@ -33,7 +33,18 @@ document.addEventListener('DOMContentLoaded', () => {
     fetchMediaData('Pushpa 2: The Rule', 'movie');
     initAppEvents();
     initPlayerLogic();
+    registerServiceWorker();
 });
+
+function registerServiceWorker() {
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js')
+                .then(reg => console.log('SW registered'))
+                .catch(err => console.log('SW registration failed', err));
+        });
+    }
+}
 
 // --- Data Fetching ---
 
@@ -120,28 +131,34 @@ function initPlayerLogic() {
     // Hover/Touch Preview Logic
     progressContainer.onmousemove = (e) => showPreview(e);
     progressContainer.ontouchmove = (e) => showPreview(e.touches[0]);
-    progressContainer.onmouseleave = () => previewThumbnail.style.display = 'none';
-    progressContainer.ontouchend = () => previewThumbnail.style.display = 'none';
-
+    progressContainer.onmouseleave = () => previewThumbnail.classList.remove('active');
+    progressContainer.ontouchend = () => previewThumbnail.classList.remove('active');
+    
+    let previewTask;
     function showPreview(e) {
         const rect = progressContainer.getBoundingClientRect();
         const pos = Math.max(0, Math.min(1, (e.pageX - rect.left) / rect.width));
         const time = pos * mainVideo.duration;
         
-        previewThumbnail.style.display = 'flex';
+        previewThumbnail.classList.add('active');
         previewThumbnail.style.left = `${pos * 100}%`;
         previewTime.textContent = formatTime(time);
         
-        // Sync preview video - Ultra fast optimization
         if (!previewVideo.src) {
             previewVideo.src = mainVideo.src;
             previewVideo.preload = 'auto';
         }
         
-        // Only update if time difference is significant to avoid lag
-        if (Math.abs(previewVideo.currentTime - time) > 1) {
-            previewVideo.currentTime = time;
-        }
+        // Cancel previous update to avoid backlog
+        if (previewTask) cancelAnimationFrame(previewTask);
+        
+        previewTask = requestAnimationFrame(() => {
+            if (previewVideo.fastSeek) {
+                previewVideo.fastSeek(time);
+            } else {
+                previewVideo.currentTime = time;
+            }
+        });
     }
 
     progressContainer.onclick = (e) => {
@@ -211,15 +228,68 @@ function initPlayerLogic() {
     // Zoom (Fit to Screen)
     playerOverlay.addEventListener('dblclick', (e) => {
         if (e.target.id === 'main-video') {
-            isFitScreen = !isFitScreen;
-            mainVideo.classList.toggle('fit-screen', isFitScreen);
+            toggleFitScreen();
         }
     });
+
+    // Pinch to Zoom (Fit Screen) detection
+    let initialPinchDist = 0;
+    playerOverlay.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 2) {
+            initialPinchDist = Math.hypot(
+                e.touches[0].pageX - e.touches[1].pageX,
+                e.touches[0].pageY - e.touches[1].pageY
+            );
+        }
+    }, { passive: true });
+
+    playerOverlay.addEventListener('touchmove', (e) => {
+        if (e.touches.length === 2 && initialPinchDist > 0) {
+            const currentDist = Math.hypot(
+                e.touches[0].pageX - e.touches[1].pageX,
+                e.touches[0].pageY - e.touches[1].pageY
+            );
+            
+            const diff = currentDist - initialPinchDist;
+            
+            // If pinched out (zoomed) by more than 50px
+            if (diff > 50 && !isFitScreen) {
+                toggleFitScreen();
+                initialPinchDist = 0; // Reset to prevent multiple triggers
+            } 
+            // If pinched in by more than 50px
+            else if (diff < -50 && isFitScreen) {
+                toggleFitScreen();
+                initialPinchDist = 0;
+            }
+        }
+    }, { passive: true });
 
     // Modals Close
     document.querySelectorAll('.modal-close-btn').forEach(btn => {
         btn.onclick = () => btn.closest('.player-modal').style.display = 'none';
     });
+}
+
+function toggleFitScreen() {
+    isFitScreen = !isFitScreen;
+    mainVideo.classList.toggle('fit-screen', isFitScreen);
+    
+    // Show a small toast message
+    showToast(isFitScreen ? "Fit to Screen" : "Original Ratio");
+}
+
+function showToast(text) {
+    let toast = document.getElementById('player-toast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'player-toast';
+        toast.className = 'player-toast';
+        playerOverlay.appendChild(toast);
+    }
+    toast.textContent = text;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2000);
 }
 
 function openPlayer() {
@@ -229,8 +299,15 @@ function openPlayer() {
     if (ytPlayer && playerReady) ytPlayer.pauseVideo();
     
     mainVideo.src = PUSHPA_LINK;
+    mainVideo.preload = 'auto'; // Force aggressive buffering
     mainVideo.load();
     mainVideo.play();
+    
+    // Preload preview video immediately
+    const previewVideo = document.getElementById('preview-video');
+    previewVideo.src = PUSHPA_LINK;
+    previewVideo.preload = 'auto';
+    
     showUI();
 
     // Hide spinner when video starts playing
@@ -254,6 +331,21 @@ function openPlayer() {
                 screen.orientation.lock('landscape').catch(e => console.log("Orientation lock failed:", e));
             }
         });
+    } else if (playerOverlay.webkitRequestFullscreen) {
+        playerOverlay.webkitRequestFullscreen();
+    }
+
+    // Handle Orientation change manually as fallback
+    window.addEventListener("orientationchange", checkOrientation);
+    checkOrientation();
+}
+
+function checkOrientation() {
+    const warning = document.getElementById('orientation-warning');
+    if (playerOverlay.style.display === 'flex' && window.innerHeight > window.innerWidth) {
+        warning.style.display = 'flex';
+    } else {
+        warning.style.display = 'none';
     }
 }
 
@@ -261,6 +353,7 @@ function closePlayer() {
     playerOverlay.style.display = 'none';
     mainVideo.pause();
     if (ytPlayer && playerReady) ytPlayer.playVideo();
+    checkOrientation();
 }
 
 function togglePlay() {
