@@ -1,0 +1,427 @@
+const TMDB_API_KEY = 'd0c153faeb709eb8deffeece3081d375';
+const BASE_URL = 'https://api.themoviedb.org/3';
+const IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/original';
+
+// User Links
+const PUSHPA_LINK = 'https://sgpo1-4.download.real-debrid.com/d/WUQXTLL5ZHAU222/Pushpa%202%20The%20Rule%20%282024%29%20720p%20WEBRip%20AV1%20%5B%20%20Hin%20%2C%20Mal%20%5D%20AAC.mkv';
+
+// State
+let ytPlayer;
+let playerReady = false;
+let currentMedia = {
+    id: null,
+    type: 'movie',
+    title: 'Pushpa 2: The Rule'
+};
+
+let uiTimeout;
+let isLocked = false;
+let lastTap = 0;
+let isFitScreen = false;
+
+// DOM Elements
+const mainVideo = document.getElementById('main-video');
+const playerOverlay = document.getElementById('player-overlay');
+const playerUI = document.querySelectorAll('.player-ui-element');
+const brightnessSlider = document.getElementById('brightness-slider');
+const brightnessFill = document.getElementById('brightness-fill');
+const lockMessage = document.getElementById('lock-message');
+
+// Initial Load
+document.addEventListener('DOMContentLoaded', () => {
+    // Initial fetch for Pushpa 2
+    fetchMediaData('Pushpa 2: The Rule', 'movie');
+    initAppEvents();
+    initPlayerLogic();
+});
+
+// --- Data Fetching ---
+
+async function fetchMediaData(query, type) {
+    try {
+        const searchRes = await fetch(`${BASE_URL}/search/${type}?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}`);
+        const searchData = await searchRes.json();
+        
+        if (searchData.results && searchData.results.length > 0) {
+            const media = searchData.results[0];
+            currentMedia.id = media.id;
+            currentMedia.type = type;
+            
+            const detailRes = await fetch(`${BASE_URL}/${type}/${media.id}?api_key=${TMDB_API_KEY}&append_to_response=videos,credits`);
+            const details = await detailRes.json();
+            
+            updateHeroUI(details);
+            loadTrailer(details.videos.results);
+            
+            if (type === 'tv') {
+                fetchEpisodes(media.id, 1);
+                document.getElementById('episodes-section').style.display = 'block';
+            }
+        }
+    } catch (err) { console.error(err); }
+}
+
+function updateHeroUI(details) {
+    document.getElementById('movie-title').textContent = details.title || details.name;
+    document.getElementById('release-year').textContent = (details.release_date || details.first_air_date || '').split('-')[0];
+    document.getElementById('movie-description').textContent = details.overview;
+    document.getElementById('hero').style.backgroundImage = `url(${IMAGE_BASE_URL}${details.backdrop_path})`;
+}
+
+function loadTrailer(videos) {
+    const trailer = videos.find(v => v.type === 'Trailer' && v.site === 'YouTube') || videos[0];
+    if (!trailer) return;
+
+    if (ytPlayer && playerReady) {
+        ytPlayer.loadVideoById(trailer.key);
+    } else {
+        window.onYouTubeIframeAPIReady = () => {
+            ytPlayer = new YT.Player('youtube-player', {
+                videoId: trailer.key,
+                playerVars: { autoplay: 1, controls: 0, mute: 1, loop: 1, playlist: trailer.key },
+                events: { onReady: (e) => { e.target.playVideo(); playerReady = true; } }
+            });
+        };
+    }
+}
+
+// --- Player Logic ---
+
+function initPlayerLogic() {
+    // Play Button
+    document.getElementById('play-btn').onclick = openPlayer;
+    document.getElementById('close-player').onclick = closePlayer;
+
+    // Center Controls
+    const playCenter = document.getElementById('toggle-play-center');
+    playCenter.onclick = togglePlay;
+    document.getElementById('rewind-10').onclick = () => mainVideo.currentTime -= 10;
+    document.getElementById('forward-10').onclick = () => mainVideo.currentTime += 10;
+
+    // Progress Bar
+    const progressContainer = document.getElementById('progress-bar-container');
+    const progressBar = document.getElementById('player-progress-bar');
+    const previewThumbnail = document.getElementById('preview-thumbnail');
+    const previewVideo = document.getElementById('preview-video');
+    const previewTime = document.getElementById('preview-time');
+    
+    mainVideo.ontimeupdate = () => {
+        const percent = (mainVideo.currentTime / mainVideo.duration) * 100;
+        progressBar.style.width = `${percent}%`;
+        
+        // Move Red Dot with progress
+        const handle = document.getElementById('player-progress-handle');
+        handle.style.left = `${percent}%`;
+
+        document.getElementById('current-time-display').textContent = formatTime(mainVideo.currentTime);
+        document.getElementById('duration-display').textContent = formatTime(mainVideo.duration);
+    };
+
+    // Hover/Touch Preview Logic
+    progressContainer.onmousemove = (e) => showPreview(e);
+    progressContainer.ontouchmove = (e) => showPreview(e.touches[0]);
+    progressContainer.onmouseleave = () => previewThumbnail.style.display = 'none';
+    progressContainer.ontouchend = () => previewThumbnail.style.display = 'none';
+
+    function showPreview(e) {
+        const rect = progressContainer.getBoundingClientRect();
+        const pos = Math.max(0, Math.min(1, (e.pageX - rect.left) / rect.width));
+        const time = pos * mainVideo.duration;
+        
+        previewThumbnail.style.display = 'flex';
+        previewThumbnail.style.left = `${pos * 100}%`;
+        previewTime.textContent = formatTime(time);
+        
+        // Sync preview video - Ultra fast optimization
+        if (!previewVideo.src) {
+            previewVideo.src = mainVideo.src;
+            previewVideo.preload = 'auto';
+        }
+        
+        // Only update if time difference is significant to avoid lag
+        if (Math.abs(previewVideo.currentTime - time) > 1) {
+            previewVideo.currentTime = time;
+        }
+    }
+
+    progressContainer.onclick = (e) => {
+        const rect = progressContainer.getBoundingClientRect();
+        const pos = (e.pageX - rect.left) / rect.width;
+        mainVideo.currentTime = pos * mainVideo.duration;
+    };
+
+    // UI Visibility
+    playerOverlay.onclick = (e) => {
+        if (isLocked) {
+            handleLockClick();
+            return;
+        }
+        
+        // If clicking on video wrapper (empty space)
+        if (e.target.id === 'video-wrapper' || e.target.id === 'main-video') {
+            const isHidden = playerUI[0].classList.contains('hidden');
+            if (isHidden) showUI(); else hideUI();
+        } else {
+            resetUITimer();
+        }
+    };
+
+    // Brightness
+    brightnessSlider.oninput = (e) => {
+        const val = e.target.value;
+        brightnessFill.style.height = `${val}%`;
+        playerOverlay.style.filter = `brightness(${0.3 + (val / 100) * 0.7})`;
+    };
+
+    // Set initial brightness
+    playerOverlay.style.filter = `brightness(1)`;
+
+    // Lock System
+    document.getElementById('lock-player').onclick = toggleLock;
+    lockMessage.onclick = handleLockClick;
+
+    // Speed Modal
+    const speedBtn = document.getElementById('speed-btn');
+    const speedModal = document.getElementById('speed-modal');
+    speedBtn.onclick = () => speedModal.style.display = 'flex';
+    
+    document.querySelectorAll('.speed-opt').forEach(opt => {
+        opt.onclick = () => {
+            const speed = parseFloat(opt.dataset.speed);
+            mainVideo.playbackRate = speed;
+            document.getElementById('current-speed-text').textContent = speed === 1 ? 'Normal (1x)' : `${speed}x`;
+            document.querySelectorAll('.speed-opt').forEach(o => o.classList.remove('active'));
+            opt.classList.add('active');
+            speedModal.style.display = 'none';
+        };
+    });
+
+    // Audio & Subs
+    const audioSubsBtn = document.getElementById('audio-subs-btn');
+    const audioSubsModal = document.getElementById('audio-subs-modal');
+    audioSubsBtn.onclick = () => {
+        audioSubsModal.style.display = 'flex';
+        loadTracks();
+    };
+
+    // Modal Buttons
+    document.querySelector('.cancel-btn').onclick = () => audioSubsModal.style.display = 'none';
+    document.querySelector('.apply-btn').onclick = () => audioSubsModal.style.display = 'none';
+
+    // Zoom (Fit to Screen)
+    playerOverlay.addEventListener('dblclick', (e) => {
+        if (e.target.id === 'main-video') {
+            isFitScreen = !isFitScreen;
+            mainVideo.classList.toggle('fit-screen', isFitScreen);
+        }
+    });
+
+    // Modals Close
+    document.querySelectorAll('.modal-close-btn').forEach(btn => {
+        btn.onclick = () => btn.closest('.player-modal').style.display = 'none';
+    });
+}
+
+function openPlayer() {
+    playerOverlay.style.display = 'flex';
+    document.getElementById('player-loading').style.display = 'block'; // Show spinner initially
+    
+    if (ytPlayer && playerReady) ytPlayer.pauseVideo();
+    
+    mainVideo.src = PUSHPA_LINK;
+    mainVideo.load();
+    mainVideo.play();
+    showUI();
+
+    // Hide spinner when video starts playing
+    mainVideo.onplaying = () => {
+        document.getElementById('player-loading').style.display = 'none';
+    };
+
+    mainVideo.oncanplay = () => {
+        document.getElementById('player-loading').style.display = 'none';
+    };
+
+    // Show spinner if buffering
+    mainVideo.onwaiting = () => {
+        document.getElementById('player-loading').style.display = 'block';
+    };
+
+    // Force Landscape on Mobile
+    if (playerOverlay.requestFullscreen) {
+        playerOverlay.requestFullscreen().then(() => {
+            if (screen.orientation && screen.orientation.lock) {
+                screen.orientation.lock('landscape').catch(e => console.log("Orientation lock failed:", e));
+            }
+        });
+    }
+}
+
+function closePlayer() {
+    playerOverlay.style.display = 'none';
+    mainVideo.pause();
+    if (ytPlayer && playerReady) ytPlayer.playVideo();
+}
+
+function togglePlay() {
+    const btn = document.getElementById('toggle-play-center');
+    if (mainVideo.paused) {
+        mainVideo.play();
+        btn.innerHTML = '<i class="fas fa-pause"></i>';
+    } else {
+        mainVideo.pause();
+        btn.innerHTML = '<i class="fas fa-play"></i>';
+    }
+}
+
+function showUI() {
+    if (isLocked) return;
+    playerUI.forEach(el => el.classList.remove('hidden'));
+    resetUITimer();
+}
+
+function hideUI() {
+    if (isLocked) return;
+    playerUI.forEach(el => el.classList.add('hidden'));
+}
+
+function resetUITimer() {
+    clearTimeout(uiTimeout);
+    if (!isLocked) {
+        uiTimeout = setTimeout(hideUI, 4000);
+    }
+}
+
+function toggleLock() {
+    isLocked = !isLocked;
+    const btn = document.getElementById('lock-player');
+    
+    if (isLocked) {
+        btn.innerHTML = '<i class="fas fa-lock"></i>';
+        // Hide all UI
+        playerUI.forEach(el => el.classList.add('hidden'));
+        showLockMessage();
+    } else {
+        btn.innerHTML = '<i class="fas fa-unlock"></i>';
+        lockMessage.style.display = 'none';
+        showUI();
+    }
+}
+
+function showLockMessage() {
+    lockMessage.style.display = 'flex';
+    // Auto hide lock message after 4s, but only if it's currently showing
+    setTimeout(() => {
+        if (isLocked) lockMessage.style.display = 'none';
+    }, 4000);
+}
+
+function handleLockClick() {
+    // Show lock message on any click when locked
+    if (isLocked) {
+        showLockMessage();
+    }
+    
+    // Double tap to unlock logic
+    const now = new Date().getTime();
+    if (now - lastTap < 300) {
+        toggleLock();
+    }
+    lastTap = now;
+}
+
+async function loadTracks() {
+    const audioList = document.getElementById('audio-track-list');
+    const subList = document.getElementById('subtitle-track-list');
+    
+    audioList.innerHTML = '<div class="track-item">Scanning tracks...</div>';
+    subList.innerHTML = '<div class="track-item">Scanning tracks...</div>';
+
+    try {
+        // Fetch real metadata from our local Node server
+        const response = await fetch(`http://localhost:3000/api/metadata?url=${encodeURIComponent(PUSHPA_LINK)}`);
+        const data = await response.json();
+
+        if (data.audio && data.audio.length > 0) {
+            const audioTracks = data.audio.map((t, i) => ({ id: t.id, label: t.label, active: i === 0 }));
+            renderTracks(audioList, audioTracks, 'audio');
+        } else {
+            renderTracks(audioList, [{ id: 0, label: 'Hindi [Original]', active: true }], 'audio');
+        }
+
+        if (data.subtitles && data.subtitles.length > 0) {
+            const subTracks = [{ id: -1, label: 'Off', active: true }];
+            data.subtitles.forEach(t => subTracks.push({ id: t.id, label: t.label, active: false }));
+            renderTracks(subList, subTracks, 'sub');
+        } else {
+            renderTracks(subList, [{ id: -1, label: 'Off', active: true }], 'sub');
+        }
+    } catch (err) {
+        console.warn("Backend not running. Using fallback tracks.");
+        renderTracks(audioList, [{ id: 0, label: 'Hindi [Original]', active: true }, { id: 1, label: 'Malayalam', active: false }], 'audio');
+        renderTracks(subList, [{ id: -1, label: 'Off', active: true }, { id: 0, label: 'English', active: false }], 'sub');
+    }
+}
+
+function renderTracks(container, tracks, type) {
+    container.innerHTML = '';
+    tracks.forEach(track => {
+        const item = document.createElement('div');
+        item.className = `track-item ${track.active ? 'active' : ''}`;
+        item.innerHTML = `<i class="fas fa-check"></i> ${track.label}`;
+        item.onclick = () => {
+            container.querySelectorAll('.track-item').forEach(el => el.classList.remove('active'));
+            item.classList.add('active');
+            
+            // Switch Track via Server Remuxing
+            if (type === 'audio') {
+                switchTrack(track.id, -1);
+            }
+        };
+        container.appendChild(item);
+    });
+}
+
+function switchTrack(audioId, subId) {
+    const currentTime = mainVideo.currentTime;
+    const isPaused = mainVideo.paused;
+    
+    // Construct new URL that selects the specific audio index
+    const newUrl = `http://localhost:3000/api/stream?url=${encodeURIComponent(PUSHPA_LINK)}&audio=${audioId}`;
+    
+    mainVideo.src = newUrl;
+    mainVideo.load();
+    
+    mainVideo.onloadedmetadata = () => {
+        mainVideo.currentTime = currentTime;
+        if (!isPaused) mainVideo.play();
+    };
+}
+
+function formatTime(sec) {
+    if (isNaN(sec) || sec < 0) return '00:00:00';
+    const hours = Math.floor(sec / 3600);
+    const minutes = Math.floor((sec % 3600) / 60);
+    const seconds = Math.floor(sec % 60);
+
+    const h = hours.toString().padStart(2, '0');
+    const m = minutes.toString().padStart(2, '0');
+    const s = seconds.toString().padStart(2, '0');
+    
+    return `${h}:${m}:${s}`;
+}
+
+function initAppEvents() {
+    // My List toggle
+    const myListBtn = document.getElementById('mylist-btn');
+    myListBtn.onclick = () => {
+        const icon = myListBtn.querySelector('i');
+        if (icon.classList.contains('fa-plus')) {
+            icon.className = 'fas fa-check';
+            myListBtn.innerHTML = '<i class="fas fa-check"></i> Added';
+        } else {
+            icon.className = 'fas fa-plus';
+            myListBtn.innerHTML = '<i class="fas fa-plus"></i> My List';
+        }
+    };
+}
